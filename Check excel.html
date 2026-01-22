@@ -1,0 +1,1005 @@
+<!DOCTYPE html>
+<html lang="vi">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Excel Diff Checker</title>
+        <script src="https://cdn.tailwindcss.com"></script>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+        <style>
+            /* Custom scrollbar */
+            ::-webkit-scrollbar {
+                width: 8px;
+                height: 8px;
+            }
+            ::-webkit-scrollbar-track {
+                background: #f1f1f1;
+            }
+            ::-webkit-scrollbar-thumb {
+                background: #c1c1c1;
+                border-radius: 4px;
+            }
+            ::-webkit-scrollbar-thumb:hover {
+                background: #a8a8a8;
+            }
+
+            /* Diff Styles */
+            .diff-row {
+                background-color: #fffbeb;
+            }
+            .diff-cell {
+                background-color: #fee2e2;
+                color: #b91c1c;
+                font-weight: 500;
+            }
+            .drag-active {
+                border-color: #16a34a !important;
+                background-color: #f0fdf4 !important;
+            }
+
+            /* Base Table Styles */
+            table {
+                border-collapse: separate;
+                border-spacing: 0;
+                table-layout: fixed;
+                width: 100%;
+            }
+
+            th,
+            td {
+                border-right: 1px solid #e5e7eb;
+                border-bottom: 1px solid #e5e7eb;
+                position: relative;
+                box-sizing: border-box;
+            }
+
+            /* Header Style (A, B, C...) */
+            th {
+                background-color: #f3f4f6; /* gray-100 */
+                font-weight: 600;
+                color: #4b5563; /* gray-600 */
+                text-align: center;
+                font-size: 0.75rem; /* text-xs */
+                user-select: none;
+                height: 32px; /* Fixed height for column headers */
+            }
+
+            /* Cell Content Handling */
+            .cell-content {
+                width: 100%;
+                height: 100%;
+                display: flex;
+                align-items: center;
+                overflow: hidden;
+                white-space: nowrap;
+                text-overflow: ellipsis;
+                padding: 0.25rem 0.5rem;
+            }
+
+            /* Index Column (Row Header: 1, 2, 3...) */
+            .index-cell {
+                background-color: #f9fafb; /* gray-50 */
+                color: #9ca3af; /* gray-400 */
+                text-align: center;
+                font-size: 0.7rem;
+                user-select: none;
+            }
+
+            /* --- Resizers --- */
+
+            /* Column Resizer */
+            .resizer-col {
+                position: absolute;
+                top: 0;
+                right: 0;
+                width: 5px;
+                height: 100%;
+                cursor: col-resize;
+                background-color: transparent;
+                z-index: 20;
+            }
+            .resizer-col:hover,
+            .resizing-col {
+                background-color: #22c55e;
+            }
+
+            /* Row Resizer */
+            .resizer-row {
+                position: absolute;
+                bottom: 0;
+                left: 0;
+                width: 100%;
+                height: 5px;
+                cursor: row-resize;
+                background-color: transparent;
+                z-index: 20;
+            }
+            .resizer-row:hover,
+            .resizing-row {
+                background-color: #22c55e;
+            }
+        </style>
+    </head>
+    <body class="bg-gray-100 font-sans h-screen flex flex-col overflow-hidden">
+        <!-- Header -->
+        <header
+            class="bg-white shadow-sm border-b border-gray-200 px-6 py-4 flex-shrink-0"
+        >
+            <div class="flex justify-between items-center">
+                <div class="flex items-center gap-3">
+                    <div class="bg-green-600 p-2 rounded-lg">
+                        <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            class="text-white w-6 h-6"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        >
+                            <path
+                                d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"
+                            />
+                            <polyline points="14 2 14 8 20 8" />
+                            <path d="M8 13h2" />
+                            <path d="M8 17h2" />
+                            <path d="M14 13h2" />
+                            <path d="M14 17h2" />
+                        </svg>
+                    </div>
+                    <div>
+                        <h1 class="text-xl font-bold text-gray-800">
+                            Excel Diff Checker
+                        </h1>
+                        <p class="text-xs text-gray-500">
+                            So sánh file Excel (Hỗ trợ Merge Cell & Resize)
+                        </p>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-4">
+                    <div
+                        id="status-badge"
+                        class="flex items-center gap-2 px-4 py-2 rounded-full border text-sm font-medium hidden"
+                    >
+                        <span id="status-text"></span>
+                    </div>
+                    <button
+                        id="toggle-diff-btn"
+                        class="flex items-center gap-2 px-4 py-2 bg-white border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2"
+                    >
+                        <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            class="w-4 h-4"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        >
+                            <path
+                                d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"
+                            />
+                            <circle cx="12" cy="12" r="3" />
+                        </svg>
+                        <span id="toggle-btn-text">Chỉ hiện sai khác</span>
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <div class="flex-1 flex flex-col p-4 overflow-hidden min-h-0">
+            <!-- Upload Area -->
+            <div class="grid grid-cols-2 gap-4 mb-4 flex-shrink-0">
+                <!-- Left Upload -->
+                <div
+                    id="drop-zone-left"
+                    class="bg-white p-4 rounded-lg shadow-sm border border-gray-200 transition-colors relative"
+                >
+                    <div class="flex justify-between items-center mb-2">
+                        <h3 class="font-semibold text-gray-700">
+                            File Gốc (Bên Trái)
+                        </h3>
+                        <select
+                            id="sheet-select-left"
+                            class="hidden text-sm border-gray-300 rounded-md shadow-sm focus:border-green-500 focus:ring-green-500 border px-2 py-1 max-w-[150px]"
+                        ></select>
+                    </div>
+                    <div class="flex justify-between items-center mb-2">
+                        <span
+                            id="file-name-left"
+                            class="text-xs text-gray-500 italic truncate max-w-[200px]"
+                            >Chưa chọn file</span
+                        >
+                        <span
+                            id="count-left"
+                            class="text-xs bg-gray-100 px-2 py-1 rounded text-gray-600"
+                            >0 dòng</span
+                        >
+                    </div>
+                    <label
+                        class="flex items-center gap-2 cursor-pointer w-full justify-center border-2 border-dashed border-gray-300 rounded-lg p-3 hover:bg-gray-50 transition-colors h-20"
+                    >
+                        <div class="text-center pointer-events-none">
+                            <span class="text-sm text-gray-500 block"
+                                >Kéo thả hoặc Click tải lên</span
+                            >
+                        </div>
+                        <input
+                            type="file"
+                            accept=".csv, .xlsx, .xls"
+                            class="hidden"
+                            id="file-input-left"
+                        />
+                    </label>
+                </div>
+
+                <!-- Right Upload -->
+                <div
+                    id="drop-zone-right"
+                    class="bg-white p-4 rounded-lg shadow-sm border border-gray-200 transition-colors relative"
+                >
+                    <div class="flex justify-between items-center mb-2">
+                        <h3 class="font-semibold text-gray-700">
+                            File Đối Chiếu (Bên Phải)
+                        </h3>
+                        <select
+                            id="sheet-select-right"
+                            class="hidden text-sm border-gray-300 rounded-md shadow-sm focus:border-green-500 focus:ring-green-500 border px-2 py-1 max-w-[150px]"
+                        ></select>
+                    </div>
+                    <div class="flex justify-between items-center mb-2">
+                        <span
+                            id="file-name-right"
+                            class="text-xs text-gray-500 italic truncate max-w-[200px]"
+                            >Chưa chọn file</span
+                        >
+                        <span
+                            id="count-right"
+                            class="text-xs bg-gray-100 px-2 py-1 rounded text-gray-600"
+                            >0 dòng</span
+                        >
+                    </div>
+                    <label
+                        class="flex items-center gap-2 cursor-pointer w-full justify-center border-2 border-dashed border-gray-300 rounded-lg p-3 hover:bg-gray-50 transition-colors h-20"
+                    >
+                        <div class="text-center pointer-events-none">
+                            <span class="text-sm text-gray-500 block"
+                                >Kéo thả hoặc Click tải lên</span
+                            >
+                        </div>
+                        <input
+                            type="file"
+                            accept=".csv, .xlsx, .xls"
+                            class="hidden"
+                            id="file-input-right"
+                        />
+                    </label>
+                </div>
+            </div>
+
+            <!-- Empty State (Shown initially) -->
+            <div
+                id="empty-state"
+                class="flex-1 flex flex-col items-center justify-center bg-white rounded-lg shadow border border-gray-300 text-gray-400 p-8"
+            >
+                <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    class="w-16 h-16 mb-4 text-gray-300"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                >
+                    <path
+                        d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14 2z"
+                    />
+                    <polyline points="14 2 14 8 20 8" />
+                    <line x1="12" y1="18" x2="12" y2="12" />
+                    <line x1="9" y1="15" x2="15" y2="15" />
+                </svg>
+                <p class="text-xl font-medium text-gray-500">
+                    Hãy thêm file để so sánh
+                </p>
+                <p class="text-sm text-gray-400 mt-2">
+                    Kéo thả hoặc tải lên file Excel/CSV vào 2 khung trên
+                </p>
+            </div>
+
+            <!-- Comparison Table Container (Hidden initially) -->
+            <div
+                id="table-container"
+                class="hidden flex-1 grid grid-cols-2 gap-4 bg-white rounded-lg shadow border border-gray-300 overflow-hidden relative min-h-0"
+            >
+                <!-- Splitter Line -->
+                <div
+                    class="absolute left-1/2 top-0 bottom-0 w-px bg-gray-300 z-10 transform -translate-x-1/2 pointer-events-none"
+                >
+                    <div
+                        class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 bg-white p-1 rounded-full border border-gray-300 shadow-sm"
+                    >
+                        <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            class="w-4 h-4 text-gray-400"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        >
+                            <path d="m3 12 4-4" />
+                            <path d="m3 12 4 4" />
+                            <path d="M3 12h18" />
+                            <path d="m21 12-4-4" />
+                            <path d="m21 12-4 4" />
+                        </svg>
+                    </div>
+                </div>
+
+                <!-- Left Table Wrapper -->
+                <div id="wrapper-left" class="overflow-auto bg-white">
+                    <table id="table-left">
+                        <colgroup id="colgroup-left"></colgroup>
+                        <thead class="sticky top-0 z-10 shadow-sm">
+                            <tr id="header-left"></tr>
+                        </thead>
+                        <tbody id="body-left"></tbody>
+                    </table>
+                </div>
+
+                <!-- Right Table Wrapper -->
+                <div id="wrapper-right" class="overflow-auto bg-white">
+                    <table id="table-right">
+                        <colgroup id="colgroup-right"></colgroup>
+                        <thead class="sticky top-0 z-10 shadow-sm">
+                            <tr id="header-right"></tr>
+                        </thead>
+                        <tbody id="body-right"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <script>
+            // --- State ---
+            let state = {
+                dataLeft: [],
+                dataRight: [],
+                wbLeft: null,
+                wbRight: null,
+                mergeMapLeft: {},
+                mergeMapRight: {},
+                maxCols: 0,
+                showOnlyDiff: false,
+                diffCount: 0,
+                colWidths: [], // Array of integers (px)
+                rowHeights: {}, // Object: index -> height (px)
+            };
+
+            const DEFAULT_COL_WIDTH = 120;
+            const INDEX_COL_WIDTH = 40;
+            const DEFAULT_ROW_HEIGHT = 32;
+
+            // --- Resize Logic Variables ---
+            let isResizingCol = false;
+            let isResizingRow = false;
+            let resizeIndex = -1; // Column or Row index
+            let resizeStartVal = 0; // Mouse start position
+            let resizeStartDim = 0; // Starting Dimension (Width/Height)
+
+            // --- Utils ---
+            const parseCSV = (text) => {
+                const lines = text
+                    .split("\n")
+                    .filter((line) => line.trim() !== "");
+                if (lines.length === 0) return [];
+                return lines.map((line) =>
+                    line.split(",").map((cell) => cell.trim())
+                );
+            };
+
+            const processSheetData = (worksheet) => {
+                let dataMatrix = XLSX.utils.sheet_to_json(worksheet, {
+                    header: 1,
+                    defval: "",
+                });
+                let mergeMap = {};
+                if (worksheet["!merges"]) {
+                    worksheet["!merges"].forEach((range) => {
+                        const startRow = range.s.r;
+                        const endRow = range.e.r;
+                        const startCol = range.s.c;
+                        const endCol = range.e.c;
+                        mergeMap[`${startRow},${startCol}`] = {
+                            rowspan: endRow - startRow + 1,
+                            colspan: endCol - startCol + 1,
+                            hidden: false,
+                        };
+                        for (let r = startRow; r <= endRow; r++) {
+                            for (let c = startCol; c <= endCol; c++) {
+                                if (r === startRow && c === startCol) continue;
+                                mergeMap[`${r},${c}`] = { hidden: true };
+                            }
+                        }
+                        if (!dataMatrix[startRow]) return;
+                        const val = dataMatrix[startRow][startCol];
+                        for (let r = startRow; r <= endRow; r++) {
+                            if (!dataMatrix[r]) dataMatrix[r] = [];
+                            for (let c = startCol; c <= endCol; c++) {
+                                if (r === startRow && c === startCol) continue;
+                                dataMatrix[r][c] = val;
+                            }
+                        }
+                    });
+                }
+                return { dataMatrix, mergeMap };
+            };
+
+            // Generate Excel Column Names (0 -> A, 1 -> B, ... 26 -> AA)
+            const getExcelColName = (n) => {
+                let s = "";
+                while (n >= 0) {
+                    s = String.fromCharCode((n % 26) + 65) + s;
+                    n = Math.floor(n / 26) - 1;
+                }
+                return s;
+            };
+
+            function calculateDiffs() {
+                let count = 0;
+                const maxRows = Math.max(
+                    state.dataLeft.length,
+                    state.dataRight.length
+                );
+                let maxCols = 0;
+                state.dataLeft.forEach(
+                    (row) => (maxCols = Math.max(maxCols, row.length))
+                );
+                state.dataRight.forEach(
+                    (row) => (maxCols = Math.max(maxCols, row.length))
+                );
+                state.maxCols = maxCols;
+
+                // Initialize Col Widths if needed
+                if (state.colWidths.length < maxCols) {
+                    for (let i = state.colWidths.length; i < maxCols; i++) {
+                        state.colWidths[i] = DEFAULT_COL_WIDTH;
+                    }
+                }
+
+                for (let i = 0; i < maxRows; i++) {
+                    const rowLeft = state.dataLeft[i] || [];
+                    const rowRight = state.dataRight[i] || [];
+                    let rowHasDiff = false;
+                    for (let j = 0; j < maxCols; j++) {
+                        const valL =
+                            rowLeft[j] !== undefined
+                                ? String(rowLeft[j]).trim()
+                                : "";
+                        const valR =
+                            rowRight[j] !== undefined
+                                ? String(rowRight[j]).trim()
+                                : "";
+                        if (valL !== valR) {
+                            rowHasDiff = true;
+                            break;
+                        }
+                    }
+                    if (rowHasDiff) count++;
+                }
+                state.diffCount = count;
+            }
+
+            // --- Rendering ---
+
+            function renderColGroups() {
+                // Include Index Column + Data Columns
+                const colsHtml =
+                    `<col style="width: ${INDEX_COL_WIDTH}px;">` +
+                    state.colWidths
+                        .map((w) => `<col style="width: ${w}px;">`)
+                        .join("");
+
+                document.getElementById("colgroup-left").innerHTML = colsHtml;
+                document.getElementById("colgroup-right").innerHTML = colsHtml;
+            }
+
+            function renderUI() {
+                const hasData =
+                    state.dataLeft.length > 0 || state.dataRight.length > 0;
+                const emptyState = document.getElementById("empty-state");
+                const tableContainer =
+                    document.getElementById("table-container");
+
+                if (!hasData) {
+                    emptyState.classList.remove("hidden");
+                    emptyState.classList.add("flex");
+                    tableContainer.classList.add("hidden");
+                    tableContainer.classList.remove("grid"); // Ensure grid is off when hidden
+
+                    document.getElementById(
+                        "count-left"
+                    ).textContent = `0 dòng`;
+                    document.getElementById(
+                        "count-right"
+                    ).textContent = `0 dòng`;
+                    document
+                        .getElementById("status-badge")
+                        .classList.add("hidden");
+                    return;
+                }
+
+                emptyState.classList.add("hidden");
+                emptyState.classList.remove("flex");
+                tableContainer.classList.remove("hidden");
+                tableContainer.classList.add("grid"); // Re-apply grid layout
+
+                calculateDiffs();
+                renderStatus();
+                renderColGroups();
+                renderTables();
+
+                document.getElementById(
+                    "count-left"
+                ).textContent = `${state.dataLeft.length} dòng`;
+                document.getElementById(
+                    "count-right"
+                ).textContent = `${state.dataRight.length} dòng`;
+
+                // Toggle Button
+                const btnText = document.getElementById("toggle-btn-text");
+                const btnIcon = document.querySelector("#toggle-diff-btn svg");
+                if (state.showOnlyDiff) {
+                    btnText.textContent = "Hiện tất cả";
+                    btnIcon.innerHTML =
+                        '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>';
+                } else {
+                    btnText.textContent = "Chỉ hiện sai khác";
+                    btnIcon.innerHTML =
+                        '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>';
+                }
+            }
+
+            function renderStatus() {
+                const badge = document.getElementById("status-badge");
+                badge.classList.remove(
+                    "hidden",
+                    "bg-red-50",
+                    "text-red-700",
+                    "border-red-200",
+                    "bg-green-50",
+                    "text-green-700",
+                    "border-green-200"
+                );
+
+                if (state.diffCount > 0) {
+                    badge.classList.add(
+                        "flex",
+                        "bg-red-50",
+                        "text-red-700",
+                        "border-red-200"
+                    );
+                    badge.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg> Tìm thấy ${state.diffCount} dòng khác biệt`;
+                } else if (
+                    state.dataLeft.length > 0 &&
+                    state.dataRight.length > 0
+                ) {
+                    badge.classList.add(
+                        "flex",
+                        "bg-green-50",
+                        "text-green-700",
+                        "border-green-200"
+                    );
+                    badge.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg> Dữ liệu khớp hoàn toàn`;
+                } else {
+                    // Default state when empty
+                    badge.classList.add("hidden");
+                }
+            }
+
+            function renderTables() {
+                const headerLeft = document.getElementById("header-left");
+                const headerRight = document.getElementById("header-right");
+                const bodyLeft = document.getElementById("body-left");
+                const bodyRight = document.getElementById("body-right");
+
+                const maxRows = Math.max(
+                    state.dataLeft.length,
+                    state.dataRight.length
+                );
+                const maxCols = state.maxCols;
+
+                let htmlLeftBody = "";
+                let htmlRightBody = "";
+                let htmlLeftHeader = "";
+                let htmlRightHeader = "";
+
+                // Helper to generate Row Header (Index 1, 2, 3...)
+                const getRowHeaderHTML = (rowIdx, isHeader) => {
+                    const height =
+                        state.rowHeights[rowIdx] ||
+                        (isHeader ? "auto" : DEFAULT_ROW_HEIGHT);
+                    const content = isHeader ? "" : rowIdx + 1; // +1 to match Excel row numbering (starting at 1)
+
+                    // Resizer div only on index column
+                    // Note: For header row (index -1), we just show corner cell
+                    if (isHeader) {
+                        return `<th class="index-cell relative border-b border-r border-gray-300" style="height: 32px;"></th>`;
+                    }
+
+                    return `<th class="index-cell relative border-b border-r border-gray-300" style="height: ${height}px;">
+                            <div class="cell-content justify-center">${content}</div>
+                            <div class="resizer-row" onmousedown="startRowResize(event, ${rowIdx})"></div>
+                        </th>`;
+                };
+
+                const getCellHTML = (
+                    rowIdx,
+                    colIdx,
+                    data,
+                    mergeMap,
+                    otherData
+                ) => {
+                    const mergeKey = `${rowIdx},${colIdx}`;
+                    const mergeInfo = mergeMap[mergeKey];
+                    if (mergeInfo && mergeInfo.hidden) return "";
+
+                    const val =
+                        data[rowIdx] && data[rowIdx][colIdx] !== undefined
+                            ? String(data[rowIdx][colIdx]).trim()
+                            : "";
+                    const otherVal =
+                        otherData[rowIdx] &&
+                        otherData[rowIdx][colIdx] !== undefined
+                            ? String(otherData[rowIdx][colIdx]).trim()
+                            : "";
+                    const isDiff = val !== otherVal;
+
+                    let classes =
+                        "text-sm border-gray-200 text-left font-normal border-b border-r";
+                    let colorClass = isDiff
+                        ? "bg-red-100 text-red-700 font-medium"
+                        : "text-gray-600";
+
+                    let attrs = "";
+                    if (mergeInfo) {
+                        if (mergeInfo.rowspan > 1)
+                            attrs += ` rowspan="${mergeInfo.rowspan}"`;
+                        if (mergeInfo.colspan > 1)
+                            attrs += ` colspan="${mergeInfo.colspan}"`;
+                        classes += " align-middle";
+                    }
+
+                    const content = `<div class="cell-content" title="${val}">${val}</div>`;
+                    return `<td class="${classes} ${colorClass} relative" ${attrs}>${content}</td>`;
+                };
+
+                // --- HEADER (A, B, C...) ---
+                htmlLeftHeader += getRowHeaderHTML(-1, true); // Corner cell
+                htmlRightHeader += getRowHeaderHTML(-1, true);
+
+                for (let j = 0; j < maxCols; j++) {
+                    const colName = getExcelColName(j);
+                    const th = `<th class="relative border-b border-r border-gray-300">
+                                <div class="cell-content justify-center">${colName}</div>
+                                <div class="resizer-col" onmousedown="startColResize(event, ${j})"></div>
+                            </th>`;
+                    htmlLeftHeader += th;
+                    htmlRightHeader += th;
+                }
+                headerLeft.innerHTML = htmlLeftHeader;
+                headerRight.innerHTML = htmlRightHeader;
+
+                // --- BODY ---
+                for (let i = 0; i < maxRows; i++) {
+                    // Start loop from 0 to include original header data
+                    const rowLeft = state.dataLeft[i] || [];
+                    const rowRight = state.dataRight[i] || [];
+
+                    let rowDiff = false;
+                    for (let j = 0; j < maxCols; j++) {
+                        const valL =
+                            rowLeft[j] !== undefined
+                                ? String(rowLeft[j]).trim()
+                                : "";
+                        const valR =
+                            rowRight[j] !== undefined
+                                ? String(rowRight[j]).trim()
+                                : "";
+                        if (valL !== valR) {
+                            rowDiff = true;
+                            break;
+                        }
+                    }
+
+                    if (state.showOnlyDiff && !rowDiff) continue;
+
+                    const rowClass = rowDiff ? "diff-row" : "";
+                    const rowStyle = `height: ${
+                        state.rowHeights[i] || DEFAULT_ROW_HEIGHT
+                    }px`;
+
+                    // Add data-row-index attribute to help with real-time resizing
+                    htmlLeftBody += `<tr class="hover:bg-gray-50 ${rowClass}" style="${rowStyle}" data-row-index="${i}">`;
+                    htmlRightBody += `<tr class="hover:bg-gray-50 ${rowClass}" style="${rowStyle}" data-row-index="${i}">`;
+
+                    // Add Index Column
+                    htmlLeftBody += getRowHeaderHTML(i, false);
+                    htmlRightBody += getRowHeaderHTML(i, false);
+
+                    for (let j = 0; j < maxCols; j++) {
+                        htmlLeftBody += getCellHTML(
+                            i,
+                            j,
+                            state.dataLeft,
+                            state.mergeMapLeft,
+                            state.dataRight
+                        );
+                        htmlRightBody += getCellHTML(
+                            i,
+                            j,
+                            state.dataRight,
+                            state.mergeMapRight,
+                            state.dataLeft
+                        );
+                    }
+
+                    htmlLeftBody += `</tr>`;
+                    htmlRightBody += `</tr>`;
+                }
+
+                bodyLeft.innerHTML = htmlLeftBody;
+                bodyRight.innerHTML = htmlRightBody;
+            }
+
+            // --- RESIZING HANDLERS ---
+
+            // 1. Column Resize
+            window.startColResize = function (e, colIdx) {
+                e.preventDefault();
+                e.stopPropagation();
+                isResizingCol = true;
+                resizeIndex = colIdx;
+                resizeStartVal = e.pageX;
+                resizeStartDim = state.colWidths[colIdx];
+                document.body.style.cursor = "col-resize";
+
+                document.addEventListener("mousemove", onColMouseMove);
+                document.addEventListener("mouseup", onColMouseUp);
+            };
+
+            function onColMouseMove(e) {
+                if (!isResizingCol) return;
+                const diff = e.pageX - resizeStartVal;
+                const newWidth = Math.max(20, resizeStartDim + diff);
+                state.colWidths[resizeIndex] = newWidth;
+
+                const colGroups = document.querySelectorAll(
+                    `col:nth-child(${resizeIndex + 2})`
+                );
+                colGroups.forEach((col) => (col.style.width = `${newWidth}px`));
+            }
+
+            function onColMouseUp(e) {
+                isResizingCol = false;
+                document.body.style.cursor = "default";
+                document.removeEventListener("mousemove", onColMouseMove);
+                document.removeEventListener("mouseup", onColMouseUp);
+            }
+
+            // 2. Row Resize
+            window.startRowResize = function (e, rowIdx) {
+                e.preventDefault();
+                e.stopPropagation();
+                isResizingRow = true;
+                resizeIndex = rowIdx;
+                resizeStartVal = e.pageY;
+
+                resizeStartDim = state.rowHeights[rowIdx] || DEFAULT_ROW_HEIGHT;
+
+                document.body.style.cursor = "row-resize";
+                document.addEventListener("mousemove", onRowMouseMove);
+                document.addEventListener("mouseup", onRowMouseUp);
+            };
+
+            function onRowMouseMove(e) {
+                if (!isResizingRow) return;
+                const diff = e.pageY - resizeStartVal;
+                const newHeight = Math.max(20, resizeStartDim + diff);
+
+                // Update state
+                state.rowHeights[resizeIndex] = newHeight;
+
+                // Real-time DOM update for smoothness without full re-render
+                const rows = document.querySelectorAll(
+                    `tr[data-row-index="${resizeIndex}"]`
+                );
+                rows.forEach((row) => {
+                    row.style.height = `${newHeight}px`;
+                    // Also update the index header cell inside the row
+                    const th = row.querySelector(".index-cell");
+                    if (th) th.style.height = `${newHeight}px`;
+                });
+            }
+
+            function onRowMouseUp(e) {
+                isResizingRow = false;
+                document.body.style.cursor = "default";
+                document.removeEventListener("mousemove", onRowMouseMove);
+                document.removeEventListener("mouseup", onRowMouseUp);
+            }
+
+            // --- Data Loading (Same as before) ---
+            const loadSheet = (side, sheetName) => {
+                const wb = side === "left" ? state.wbLeft : state.wbRight;
+                if (!wb) return;
+                const worksheet = wb.Sheets[sheetName];
+                const { dataMatrix, mergeMap } = processSheetData(worksheet);
+                if (side === "left") {
+                    state.dataLeft = dataMatrix;
+                    state.mergeMapLeft = mergeMap;
+                } else {
+                    state.dataRight = dataMatrix;
+                    state.mergeMapRight = mergeMap;
+                }
+                renderUI();
+            };
+
+            const updateSheetSelector = (side, sheetNames) => {
+                const selectId =
+                    side === "left"
+                        ? "sheet-select-left"
+                        : "sheet-select-right";
+                const select = document.getElementById(selectId);
+                select.innerHTML = "";
+                sheetNames.forEach((name) => {
+                    const option = document.createElement("option");
+                    option.value = name;
+                    option.textContent = name;
+                    select.appendChild(option);
+                });
+                if (sheetNames.length > 0) {
+                    select.classList.remove("hidden");
+                    select.value = sheetNames[0];
+                } else {
+                    select.classList.add("hidden");
+                }
+                const newSelect = select.cloneNode(true);
+                select.parentNode.replaceChild(newSelect, select);
+                newSelect.addEventListener("change", (e) =>
+                    loadSheet(side, e.target.value)
+                );
+            };
+
+            const processFile = (file, side) => {
+                if (!file) return;
+                const nameEl = document.getElementById(
+                    side === "left" ? "file-name-left" : "file-name-right"
+                );
+                nameEl.textContent = file.name;
+                nameEl.classList.remove("italic", "text-gray-500");
+                nameEl.classList.add("font-medium", "text-gray-700");
+                const fileExt = file.name.split(".").pop().toLowerCase();
+                const isExcel = fileExt === "xlsx" || fileExt === "xls";
+                if (isExcel) {
+                    const reader = new FileReader();
+                    reader.onload = (event) => {
+                        const data = new Uint8Array(event.target.result);
+                        const workbook = XLSX.read(data, { type: "array" });
+                        if (side === "left") state.wbLeft = workbook;
+                        else state.wbRight = workbook;
+                        const sheetNames = workbook.SheetNames;
+                        updateSheetSelector(side, sheetNames);
+                        loadSheet(side, sheetNames[0]);
+                    };
+                    reader.readAsArrayBuffer(file);
+                } else {
+                    const reader = new FileReader();
+                    reader.onload = (event) => {
+                        const text = event.target.result;
+                        const parsedData = parseCSV(text);
+                        if (side === "left") {
+                            state.wbLeft = null;
+                            state.dataLeft = parsedData;
+                            state.mergeMapLeft = {};
+                            document
+                                .getElementById("sheet-select-left")
+                                .classList.add("hidden");
+                        } else {
+                            state.wbRight = null;
+                            state.dataRight = parsedData;
+                            state.mergeMapRight = {};
+                            document
+                                .getElementById("sheet-select-right")
+                                .classList.add("hidden");
+                        }
+                        renderUI();
+                    };
+                    reader.readAsText(file);
+                }
+            };
+
+            // Events
+            document
+                .getElementById("toggle-diff-btn")
+                .addEventListener("click", () => {
+                    state.showOnlyDiff = !state.showOnlyDiff;
+                    renderUI();
+                });
+            document
+                .getElementById("file-input-left")
+                .addEventListener("change", (e) =>
+                    processFile(e.target.files[0], "left")
+                );
+            document
+                .getElementById("file-input-right")
+                .addEventListener("change", (e) =>
+                    processFile(e.target.files[0], "right")
+                );
+            const setupDragDrop = (zoneId, side) => {
+                const zone = document.getElementById(zoneId);
+                ["dragenter", "dragover", "dragleave", "drop"].forEach(
+                    (eventName) => {
+                        zone.addEventListener(
+                            eventName,
+                            (e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                            },
+                            false
+                        );
+                    }
+                );
+                ["dragenter", "dragover"].forEach((eventName) =>
+                    zone.addEventListener(
+                        eventName,
+                        () => zone.classList.add("drag-active"),
+                        false
+                    )
+                );
+                ["dragleave", "drop"].forEach((eventName) =>
+                    zone.addEventListener(
+                        eventName,
+                        () => zone.classList.remove("drag-active"),
+                        false
+                    )
+                );
+                zone.addEventListener(
+                    "drop",
+                    (e) => processFile(e.dataTransfer.files[0], side),
+                    false
+                );
+            };
+            setupDragDrop("drop-zone-left", "left");
+            setupDragDrop("drop-zone-right", "right");
+            const wrapLeft = document.getElementById("wrapper-left");
+            const wrapRight = document.getElementById("wrapper-right");
+            let isSyncingLeft = false;
+            let isSyncingRight = false;
+            wrapLeft.addEventListener("scroll", function () {
+                if (!isSyncingLeft) {
+                    isSyncingRight = true;
+                    wrapRight.scrollTop = this.scrollTop;
+                    wrapRight.scrollLeft = this.scrollLeft;
+                }
+                isSyncingLeft = false;
+            });
+            wrapRight.addEventListener("scroll", function () {
+                if (!isSyncingRight) {
+                    isSyncingLeft = true;
+                    wrapLeft.scrollTop = this.scrollTop;
+                    wrapLeft.scrollLeft = this.scrollLeft;
+                }
+                isSyncingRight = false;
+            });
+
+            renderUI();
+        </script>
+    </body>
+</html>
